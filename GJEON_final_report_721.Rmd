@@ -1,0 +1,289 @@
+---
+title: "BIOSTAT721 - Final Project"
+author: "Gaeun Jeon"
+date: "`r Sys.Date()`"
+output: word_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = FALSE)
+
+# libraries
+library(tidyverse)
+library(Hmisc)
+library(gt)
+```
+
+```{r}
+# Function Purpose: evaluate performance of the three confidence intervals
+# Arguments:
+#   n: sample size
+#   theta: true mortality proportion
+# Returns:
+#   tibble with three rows for each CI, containing:
+#     - method: "Asymptotic", "Wilson", "Exact"
+#     - coverage_probability: proportion of the 10k simulations that have theta
+#     - average_width: mean width of intervals
+
+run_single_simulation <- function(n, theta, num_sims = 10000) {
+  # generate 10,000 simulated x values
+  # one x value is the number of successes in n attempts
+  simulated_x <- rbinom(n = num_sims, size = n, prob = theta)
+
+  # compute each CI for each simulated x value
+  results_list <- map(simulated_x, ~ {
+    bc <- Hmisc::binconf(x = .x, n = n, alpha = 0.05, method = "all")
+
+    # make into tibble
+    tibble(
+      method = c("Asymptotic", "Wilson", "Exact"),
+      lower = bc[, "Lower"],
+      upper = bc[, "Upper"]
+    )
+  })
+
+  # combine results
+  bind_rows(results_list) |>
+    group_by(method) |>
+    # calculate coverage probability and avg width by each method
+    summarise(
+      coverage_probability = mean(lower <= theta & upper >= theta),
+      average_width = mean(upper - lower),
+      .groups = "drop"
+    )
+}
+
+# set seed for reproducibility
+set.seed(1)
+
+# create the parameter grid across all 8 conditions
+sim_grid <- crossing(
+  n = c(10, 20, 40, 100),
+  theta = c(0.05, 0.15)
+)
+
+# execute the simulation across the conditions
+sim_results <- sim_grid |>
+  mutate(metrics = map2(n, theta, ~ run_single_simulation(.x, .y))) |>
+  # flatten
+  unnest(metrics)
+```
+
+*The following tables and plots summarize a simulation study evaluating the performance of Asymptotic (Wald), Wilson, and Exact 95% confidence intervals across various sample sizes (n) and true proportions (${\theta}$).*
+
+```{r}
+# create the coverage probability table
+coverage_table <- sim_results |>
+  # get columns except average_width
+  select(-average_width) |>
+  # each method has own column
+  pivot_wider(names_from = method, values_from = coverage_probability) |>
+  # format table
+  gt() |>
+  tab_header(
+    title = "Coverage Probability",
+    subtitle = "95% Confidence Intervals (10,000 simulations per condition)"
+  ) |>
+  cols_label(
+    n = "Sample Size (n)",
+    theta = "True Proportion (θ)"
+  ) |>
+  fmt_number(
+    columns = c(Asymptotic, Wilson, Exact),
+    decimals = 3
+  )
+
+# print table
+coverage_table
+```
+
+\
+
+```{r}
+# create the Average Width table
+width_table <- sim_results |>
+  # get columns except coverage_probability
+  select(-coverage_probability) |>
+  # each method has own column
+  pivot_wider(names_from = method, values_from = average_width) |>
+  # format table
+  gt() |>
+  tab_header(
+    title = "Average Confidence Interval Width",
+    subtitle = "95% Confidence Intervals (10,000 simulations per condition)"
+  ) |>
+  cols_label(
+    n = "Sample Size (n)",
+    theta = "True Proportion (θ)"
+  ) |>
+  fmt_number(
+    columns = c(Asymptotic, Wilson, Exact),
+    decimals = 3
+  )
+
+# print table
+width_table
+```
+
+\
+
+```{r}
+# create coverage probability plot
+ggplot(sim_results, aes(x = n, y = coverage_probability, color = method)) +
+  # lines for each CI method
+  geom_line(linewidth = 1) +
+  # points at each sample size
+  geom_point(size = 2.5) +
+  # dashed red reference line for the 95% target
+  geom_hline(
+    yintercept = 0.95,
+    linetype = "dashed",
+    color = "red",
+    alpha = 0.7
+  ) +
+  # facet on theta
+  facet_wrap(~theta, labeller = label_both) +
+  # breaks on the x-axis for sample sizes
+  scale_x_continuous(breaks = c(10, 20, 40, 100)) +
+  # labels
+  labs(
+    title = "Coverage Probability Across Different Conditions",
+    subtitle = "Dashed red line indicates the nominal 95% level",
+    x = "Sample Size (n)",
+    y = "Coverage Probability",
+    color = "CI Method"
+  ) +
+  theme_minimal()
+```
+
+```{r}
+# create average width plot
+ggplot(sim_results, aes(x = n, y = average_width, color = method)) +
+  # lines for each CI method
+  geom_line(linewidth = 1) +
+  # points at each sample size
+  geom_point(size = 2.5) +
+  # facet on theta
+  facet_wrap(~theta, labeller = label_both) +
+  # breaks on the x-axis for sample sizes
+  scale_x_continuous(breaks = c(10, 20, 40, 100)) +
+  # labels
+  labs(
+    title = "Average Confidence Interval Width Across Different Conditions",
+    x = "Sample Size (n)",
+    y = "Average Width",
+    color = "CI Method"
+  ) +
+  theme_minimal()
+```
+
+Based on the simulation study, I select the **Wilson** method because it keeps coverage probabilities close to the 0.95 nominal target across all conditions, even when sample sizes are small. Also, it provides narrower (more precise) average intervals than the Asymptotic method across all condition tested.\
+
+\pagebreak
+
+## Analyzing Sample Data
+Now, we will apply this method to a sample mortality dataset.
+```{r, message = FALSE}
+# read in data
+raw_data <- read_csv("mortality_data.csv")
+
+# -999 --> NA
+raw_data[raw_data == -999] <- NA
+
+# death has 1 -999
+# sex has 2 -999s
+
+# dataset omitting observations that don't have a death value
+full_death <- raw_data |>
+  filter(!is.na(death))
+
+# dataset keeping complete cases
+new_data <- raw_data |>
+  filter(!is.na(death) & !is.na(sex))
+```
+Missing values coded as -999 were converted to NAs. 
+
+* There are $N = 61$ patients who have a reported mortality status.
+* There are $N = 59$ patients who have both mortality status and patient sex reported (with 25 females and 34 males).\
+
+
+```{r}
+# CI for death
+ci_death <- full_death |>
+  reframe({
+    # size for each sex
+    n <- n()
+    # death for each sex
+    deaths <- sum(death)
+    result <- Hmisc::binconf(
+      x = deaths,
+      n = n,
+      alpha = 0.05,
+      method = "wilson"
+    )
+    # returns tibble
+    tibble(
+      sex = "Full Sample",
+      N = n,
+      Deaths = deaths,
+      Proportion = result[1],
+      "Lower 95% CI" = result[2],
+      "Upper 95% CI" = result[3]
+    )
+  })
+
+
+# CIs for each sex group's death
+ci_sex <- new_data |>
+  group_by(sex) |>
+  reframe({
+    # size for each sex
+    n <- n()
+    # death for each sex
+    deaths <- sum(death)
+    # calculate CI
+    result <- Hmisc::binconf(
+      x = deaths,
+      n = n,
+      alpha = 0.05,
+      method = "wilson"
+    )
+    # returns tibble
+    tibble(
+      N = n,
+      Deaths = deaths,
+      Proportion = result[1],
+      "Lower 95% CI" = result[2],
+      "Upper 95% CI" = result[3]
+    )
+  })
+
+# combine results
+mortality_table <- bind_rows(ci_death, ci_sex) |>
+  # format table
+  gt() |>
+  tab_header(
+    title = "Mortality Analysis with 95% Wilson Confidence Intervals"
+  ) |>
+  cols_label(
+    sex = "Group"
+  ) |>
+  fmt_number(
+    columns = c(Proportion, "Lower 95% CI", "Upper 95% CI"),
+    decimals = 3
+  )
+
+# print table
+mortality_table
+```
+
+\pagebreak
+
+### AI Statement
+I used Gemini to assist with coding and structuring my report. Specifically, I used it to draft the initial simulation function, after which I adapted the structure for the remaining tables and plots. I directed the code to follow a clean tidyverse style (using `reframe()` and `select()`), refined the `gt` table formatting, and used it to verify my final report format.
+
+### Version of R and packages
+This analysis was performed using `r R.version.string`.\
+`tidyverse` version: `r packageVersion("tidyverse")`\
+`Hmisc` version: `r packageVersion("Hmisc")`\
+`gt` version: `r packageVersion("gt")`\
