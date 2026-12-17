@@ -275,6 +275,7 @@ mortality_table <- bind_rows(ci_death, ci_sex) |>
 
 # print table
 mortality_table
+
 ```
 
 \pagebreak
