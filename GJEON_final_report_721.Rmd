@@ -36,7 +36,7 @@ run_single_simulation <- function(n, theta, num_sims = 10000) {
 
     # make into tibble
     tibble(
-      method = c("Asymptotic", "Wilson", "Exact"),
+      method = c("Exact", "Wilson", "Asymptotic"),
       lower = bc[, "Lower"],
       upper = bc[, "Upper"]
     )
@@ -177,7 +177,7 @@ ggplot(sim_results, aes(x = n, y = average_width, color = method)) +
   theme_minimal()
 ```
 
-Based on the simulation study, I select the **Wilson** method because it keeps coverage probabilities close to the 0.95 nominal target across all conditions, even when sample sizes are small. Also, it provides narrower (more precise) average intervals than the Asymptotic method across all condition tested.\
+Based on the simulation study, I select the **Wilson** method because it keeps coverage probabilities close to the 0.95 nominal target across all conditions. Also, it provides narrower (more precise) average intervals than the Exact method across all condition tested.\
 
 \pagebreak
 
